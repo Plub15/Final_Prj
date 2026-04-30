@@ -12,6 +12,8 @@ int lastButtonStates[numButtons] = { LOW, LOW, LOW, LOW };
 unsigned long lastDebounceTimes[numButtons] = { 0, 0, 0, 0 };
 const unsigned long debounceDelay = 50;
 
+bool missionStarted = false;
+
 double XYKp = 0.7, XYKi = 0, XYKd = 0.3;
 PID_v2 xPID(XYKp, XYKi, XYKd, PID::Direct);
 PID_v2 yPID(XYKp, XYKi, XYKd, PID::Direct);
@@ -86,7 +88,7 @@ void applyWaypoint(int idx) {
 }
 
 bool updateWaypointStateMachine(float cx, float cy, float cyaw) {
-  if (missionComplete) {
+  if (missionComplete || !missionStarted) {
     inverse_kine(0, 0, 0);
     return false;
   }
@@ -113,6 +115,10 @@ bool updateWaypointStateMachine(float cx, float cy, float cyaw) {
       DEBUG_SERIAL.println("Mission complete.");
       missionComplete = true;
       inverse_kine(0, 0, 0);
+      missionStarted = false;  // Reset mission start flag for potential new missions
+      waypoints = {
+        { 0.00f, 0.00f, 0.0f },
+      };  // Clear waypoints after mission completion
       return false;
     }
 
@@ -182,22 +188,27 @@ void executeFunction(int buttonNum) {
   static float x = 0;
   static float y = 0;
   static Waypoint newPoint = { x, y, 0.0 };
+  static float incremental = 0.3;  // Increment for each button press
   Serial.print("Button ");
   Serial.print(buttonNum);
   Serial.println(" pressed!");
 
   switch (buttonNum) {
     case 1:
-      x += 0.3
+      x += incremental;
       waypoints.push_back(newPoint);
       break;
     case 2:
-      y += 0.3
+      y += incremental;
       waypoints.push_back(newPoint);
       break;
     case 3:
+      incremental *= -1;  // Reverse direction for next press
       break;
     case 4:
+      missionStarted = true;
+      missionComplete = false;
+      currentWaypointIdx = 0;
       break;
   }
 }
