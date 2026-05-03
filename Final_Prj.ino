@@ -10,7 +10,7 @@ const int numButtons = 4;
 int buttonStates[numButtons] = { LOW, LOW, LOW, LOW };
 int lastButtonStates[numButtons] = { LOW, LOW, LOW, LOW };
 unsigned long lastDebounceTimes[numButtons] = { 0, 0, 0, 0 };
-const unsigned long debounceDelay = 50;
+const unsigned long debounceDelay = 15;
 
 bool missionStarted = false;
 
@@ -63,9 +63,7 @@ struct Waypoint {
 };
 
 // --- DYNAMIC ARRAY IMPLEMENTATION ---
-std::vector<Waypoint> waypoints = {
-  { 0.00f, 0.00f, 0.0f },
-};
+std::vector<Waypoint> waypoints;  // Start completely empty
 
 const float XY_TOLERANCE = 0.01f;  // metres
 const float YAW_TOLERANCE = 3.0f;  // degrees
@@ -167,15 +165,15 @@ void inverse_kine(float u, float v, float r) {
   float br_rpm = br_rad_per_sec * RAD_PER_SEC_TO_RPM;
   float bl_rpm = bl_rad_per_sec * RAD_PER_SEC_TO_RPM;
 
-  DEBUG_SERIAL.print("FL:");
-  DEBUG_SERIAL.print(fl_rpm);
-  DEBUG_SERIAL.print(" rpm, FR:");
-  DEBUG_SERIAL.print(fr_rpm);
-  DEBUG_SERIAL.print(" rpm, BL:");
-  DEBUG_SERIAL.print(bl_rpm);
-  DEBUG_SERIAL.print(" rpm, BR:");
-  DEBUG_SERIAL.print(br_rpm);
-  DEBUG_SERIAL.println(" rpm");
+  // DEBUG_SERIAL.print("FL:");
+  // DEBUG_SERIAL.print(fl_rpm);
+  // DEBUG_SERIAL.print(" rpm, FR:");
+  // DEBUG_SERIAL.print(fr_rpm);
+  // DEBUG_SERIAL.print(" rpm, BL:");
+  // DEBUG_SERIAL.print(bl_rpm);
+  // DEBUG_SERIAL.print(" rpm, BR:");
+  // DEBUG_SERIAL.print(br_rpm);
+  // DEBUG_SERIAL.println(" rpm");
 
   dxl.setGoalVelocity(DXL_FR_ID, fr_rpm, UNIT_RPM);
   dxl.setGoalVelocity(DXL_FL_ID, fl_rpm, UNIT_RPM);
@@ -187,28 +185,62 @@ void inverse_kine(float u, float v, float r) {
 void executeFunction(int buttonNum) {
   static float x = 0;
   static float y = 0;
-  static Waypoint newPoint = { x, y, 0.0 };
   static float incremental = 0.3;  // Increment for each button press
-  Serial.print("Button ");
-  Serial.print(buttonNum);
-  Serial.println(" pressed!");
+
+  DEBUG_SERIAL.print("Button ");
+  DEBUG_SERIAL.print(buttonNum);
+  DEBUG_SERIAL.println(" pressed!");
 
   switch (buttonNum) {
     case 1:
       x += incremental;
-      waypoints.push_back(newPoint);
+      waypoints.push_back({ x, y, 0.0 });
+      DEBUG_SERIAL.println("Adj_x");
       break;
     case 2:
       y += incremental;
-      waypoints.push_back(newPoint);
+      waypoints.push_back({ x, y, 0.0 });
+      DEBUG_SERIAL.println("Adj_y");
       break;
     case 3:
       incremental *= -1;  // Reverse direction for next press
+      DEBUG_SERIAL.println("Toggle");
       break;
     case 4:
+      if (waypoints.size() == 0) {
+        DEBUG_SERIAL.println("Error: No waypoints to run!");
+        break;
+      }
+
+      // 1. Stop motors temporarily to be safe
+      inverse_kine(0, 0, 0);
+
+      // 2. Print out the full list of waypoints
+      DEBUG_SERIAL.println("\n==================================");
+      DEBUG_SERIAL.println("        MISSION WAYPOINTS");
+      DEBUG_SERIAL.println("==================================");
+      for (size_t i = 0; i < waypoints.size(); i++) {
+        DEBUG_SERIAL.print(" Waypoint ");
+        DEBUG_SERIAL.print(i);
+        DEBUG_SERIAL.print("  -->  X: ");
+        DEBUG_SERIAL.print(waypoints[i].x, 3);
+        DEBUG_SERIAL.print(" | Y: ");
+        DEBUG_SERIAL.print(waypoints[i].y, 3);
+        DEBUG_SERIAL.print(" | Yaw: ");
+        DEBUG_SERIAL.println(waypoints[i].yaw, 1);
+      }
+      DEBUG_SERIAL.println("==================================");
+      DEBUG_SERIAL.println("Pausing for 2 seconds to read...");
+
+      // 3. Halt the entire program for 2 seconds (stops telemetry prints)
+      delay(2000);
+
+      // 4. Start the mission normally
       missionStarted = true;
       missionComplete = false;
       currentWaypointIdx = 0;
+      applyWaypoint(0);
+      DEBUG_SERIAL.println("\n>>> STARTING MISSION! <<<");
       break;
   }
 }
@@ -244,30 +276,18 @@ void setup() {
 
   IMU.begin();
 
-  Waypoint newPoint = { 0.3, 0.0, 0.0 };
-  waypoints.push_back(newPoint);
+  // FIX: Turn on the PIDs and set their limits immediately!
+  // We point them at 0,0,0 for now so the robot stays still.
+  xPID.Start(0, 0, 0.0);
+  xPID.SetOutputLimits(-0.05, 0.05);
 
-  newPoint = { 0.3, 0.3, 0.0 };
-  waypoints.push_back(newPoint);
+  yPID.Start(0, 0, 0.0);
+  yPID.SetOutputLimits(-0.05, 0.05);
 
-  newPoint = { 0.0, 0.0, 0.0 };
-  waypoints.push_back(newPoint);
+  tPID.Start(0, 0, 0.0);
+  tPID.SetOutputLimits(-3.14 / 9, 3.14 / 9);
 
-  // Safety check to ensure there is at least one waypoint before setting PIDs
-  if (waypoints.size() > 0) {
-    xPID.Start(0, 0, waypoints[0].x);
-    xPID.SetOutputLimits(-0.05, 0.05);
-
-    yPID.Start(0, 0, waypoints[0].y);  // Fixed: changed .x to .y
-    yPID.SetOutputLimits(-0.05, 0.05);
-
-    tPID.Start(0, 0, waypoints[0].yaw);
-    tPID.SetOutputLimits(-3.14 / 9, 3.14 / 9);
-
-    applyWaypoint(0);
-  } else {
-    DEBUG_SERIAL.println("WARNING: No initial waypoints found!");
-  }
+  DEBUG_SERIAL.println("Setup Complete. Waiting for waypoints...");
 }
 
 void loop() {
@@ -295,11 +315,35 @@ void loop() {
   Position currentPos = odometry_update(fl_rad_per_sec, fr_rad_per_sec,
                                         bl_rad_per_sec, br_rad_per_sec, yaw);
 
-  Serial.print(currentPos.x, 4);
-  Serial.print(" ");
-  Serial.print(currentPos.y, 4);
-  Serial.print(" ");
-  Serial.println(yaw);
+  // --- TELEMETRY PRINT (10Hz) ---
+  static uint32_t last_telemetry_time = 0;
+  if (millis() - last_telemetry_time > 100) {
+    last_telemetry_time = millis();
+
+    // 1. Print Current Position
+    DEBUG_SERIAL.print("Pos [X: ");
+    DEBUG_SERIAL.print(currentPos.x, 3);
+    DEBUG_SERIAL.print("  Y: ");
+    DEBUG_SERIAL.print(currentPos.y, 3);
+    DEBUG_SERIAL.print("  Yaw: ");
+    DEBUG_SERIAL.print(yaw, 1);
+    DEBUG_SERIAL.print("]  --->  ");
+
+    // 2. Print Current Target Waypoint (If active)
+    if (missionStarted && !missionComplete && currentWaypointIdx < waypoints.size()) {
+      DEBUG_SERIAL.print("Target ");
+      DEBUG_SERIAL.print(currentWaypointIdx+1);
+      DEBUG_SERIAL.print(" [X: ");
+      DEBUG_SERIAL.print(waypoints[currentWaypointIdx].x, 3);
+      DEBUG_SERIAL.print("  Y: ");
+      DEBUG_SERIAL.print(waypoints[currentWaypointIdx].y, 3);
+      DEBUG_SERIAL.print("  Yaw: ");
+      DEBUG_SERIAL.print(waypoints[currentWaypointIdx].yaw, 1);
+      DEBUG_SERIAL.println("]");
+    } else {
+      DEBUG_SERIAL.println("Target [IDLE / COMPLETE]");
+    }
+  }
 
   if (updateWaypointStateMachine(currentPos.x, currentPos.y, yaw)) {
     // PID outputs are in world frame — rotate into robot body frame
